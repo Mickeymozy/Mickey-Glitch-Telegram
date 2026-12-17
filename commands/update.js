@@ -158,7 +158,7 @@ async function updateCommand(sock, chatId, message) {
         await sock.sendMessage(chatId, { react: { text: '⏳', key: message.key } });
 
         // Pin the archive to a commit so the installed files match the saved SHA.
-        const repoUrl = 'https://api.github.com/repos/Mickeydeveloper/Mickey-Glitch';
+        const repoUrl = 'https://api.github.com/repos/Mickeymozy/Mickey-Glitch-Telegram';
         const githubHeaders = {
             'User-Agent': 'MickeyBot-Updater',
             Accept: 'application/vnd.github+json',
@@ -172,7 +172,7 @@ async function updateCommand(sock, chatId, message) {
             throw new Error('GitHub returned an invalid commit SHA.');
         }
 
-        const updateZipUrl = `https://github.com/Mickeydeveloper/Mickey-Glitch/archive/${targetSha}.zip`;
+        const updateZipUrl = `https://github.com/Mickeymozy/Mickey-Glitch-Telegram/archive/${targetSha}.zip`;
 
         console.log(chalk.blue(`[Update] Full repository archive: ${updateZipUrl}`));
 
