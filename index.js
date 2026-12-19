@@ -40,7 +40,7 @@ try {
     startTelegramBot = telegramModule.startTelegramBot;
     telegramNotify = telegramModule.notifyTelegram;
 } catch (err) {
-    // Silent fail if not found
+    console.error('[Telegram Engine] Failed to load Telegram module:', err.message || err);
 }
 
 // ────────────────────────────────────────────────

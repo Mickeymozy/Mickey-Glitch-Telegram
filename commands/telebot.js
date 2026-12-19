@@ -20,7 +20,7 @@ async function telebotCommand(sock, chatId, message, body = '') {
     if (action === 'on') {
         if (!hasTelegramToken) {
             await sock.sendMessage(chatId, { 
-                text: '⚠️ *Telegram Bot Token not configured.*\n\nPlease add your token in `settings.js` under `settings.telegram.botToken`.' 
+                text: '⚠️ *Telegram Bot Token not configured.*\n\nSet the `TELEGRAM_BOT_TOKEN` environment variable in your hosting panel.'
             }, { quoted: message });
             return;
         }

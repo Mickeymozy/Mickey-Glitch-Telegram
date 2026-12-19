@@ -18,7 +18,7 @@ const settings = {
   },
   mode: "whatsapp", // "whatsapp" or "telegram"
   telegram: {
-    botToken: "9132673485:AAFrmDn73X8TD-KW2fLpcPP4taghSdYPhQk",
+    botToken: process.env.TELEGRAM_BOT_TOKEN || '',
     ownerId: "8974715918",
     pairCode: "MICKDADY",
     adminIds: []
