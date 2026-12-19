@@ -9,7 +9,7 @@ const path = require('path');
 const axios = require('axios');
 const os = require('os');
 const FormData = require('form-data');
-const { Bot, InlineKeyboard } = require('grammy');
+const { Bot } = require('grammy');
 const { parsePhoneNumberFromString } = require('libphonenumber-js');
 const settings = require('../settings');
 const { createCtx } = require('../lib/messageBuilder');
@@ -75,6 +75,7 @@ const logSuccess = (t) => console.log(`\x1b[32m[Telegram Engine] ✅ ${t}\x1b[0m
 const logError = (t) => console.log(`\x1b[31m[Telegram Engine] ❌ ${t}\x1b[0m`);
 const logInfo = (t) => console.log(`\x1b[34m[Telegram Engine] ℹ️ ${t}\x1b[0m`);
 const logDebug = (t) => console.log(`\x1b[36m[Telegram Engine] 🐛 ${t}\x1b[0m`);
+const telegramButton = (text, callback_data, style = 'primary') => ({ text, callback_data, style });
 
 // ============================================================
 // 🚀 START TELEGRAM BOT ENGINE
@@ -144,18 +145,20 @@ function registerTelegramHandlers(bot) {
     bot.command('start', async (ctx) => {
         if (!await authorizeTelegram(ctx)) return;
         await registerUser(ctx);
-        const keyboard = new InlineKeyboard()
-            .text('Link WhatsApp', 'menu:pair')
-            .text('My Sessions', 'menu:sessions')
-            .row()
-            .text('Settings', 'menu:settings')
-            .text('Status', 'menu:status')
-            .row()
-            .text('Help', 'menu:help');
-        if (isTelegramAdmin(ctx.from.id)) keyboard.row().text('Owner Panel', 'owner:panel');
+        const keyboard = {
+            inline_keyboard: [
+                [telegramButton('🔗 Link WhatsApp', 'menu:pair', 'success'), telegramButton('📱 My sessions', 'menu:sessions')],
+                [telegramButton('⚙️ Settings', 'menu:settings'), telegramButton('📶 Status', 'menu:status')],
+                [telegramButton('❔ Help', 'menu:help')],
+            ],
+        };
+        if (isTelegramAdmin(ctx.from.id)) {
+            keyboard.inline_keyboard.push([telegramButton('🛡 Owner panel', 'owner:panel')]);
+        }
         try {
             await ctx.replyWithPhoto(MENU_IMAGE_URL, {
-                caption: 'Mickey Glitch account linking. Choose an option to continue.',
+                caption: '<b>MICKEY GLITCH</b>\nWhatsApp account and session control',
+                parse_mode: 'HTML',
                 reply_markup: keyboard,
             });
         } catch {
@@ -227,9 +230,12 @@ function registerTelegramHandlers(bot) {
             target: normalizedTarget,
             bodyText,
         });
-        const keyboard = new InlineKeyboard()
-            .text('Confirm broadcast', `broadcast:confirm:${job.id}`)
-            .text('Cancel', `broadcast:cancel:${job.id}`);
+        const keyboard = {
+            inline_keyboard: [[
+                telegramButton('✅ Confirm broadcast', `broadcast:confirm:${job.id}`, 'success'),
+                telegramButton('✖ Cancel', `broadcast:cancel:${job.id}`, 'danger'),
+            ]],
+        };
         const targetLabel = {
             telegram: 'Telegram bot users',
             self: 'Opted-in WhatsApp self chats',
@@ -268,9 +274,12 @@ function registerTelegramHandlers(bot) {
         const sessionId = String(ctx.match || '').trim();
         const session = sessionId && storage.getSession(sessionId);
         if (!session) return ctx.reply('Usage: /force_disconnect <session-id>');
-        const keyboard = new InlineKeyboard()
-            .text('Confirm disconnect', `admin:disconnect:${session.id}`)
-            .text('Cancel', 'admin:cancel');
+        const keyboard = {
+            inline_keyboard: [[
+                telegramButton('⚠️ Disconnect', `admin:disconnect:${session.id}`, 'danger'),
+                telegramButton('Cancel', 'admin:cancel'),
+            ]],
+        };
         await ctx.reply(`Disconnect WhatsApp ${maskNumber(session.phone_number)} owned by ${session.owner_telegram_id}?`, { reply_markup: keyboard });
     });
 
@@ -581,9 +590,12 @@ async function beginPairingConsent(ctx, rawNumber) {
 
     await registerUser(ctx);
     pendingPairings.set(telegramId, { phoneNumber: number, expiresAt: Date.now() + 5 * 60 * 1000 });
-    const keyboard = new InlineKeyboard()
-        .text('I agree', 'pair:agree')
-        .text('Cancel', 'pair:decline');
+    const keyboard = {
+        inline_keyboard: [[
+            telegramButton('✅ I agree', 'pair:agree', 'success'),
+            telegramButton('✖ Cancel', 'pair:decline', 'danger'),
+        ]],
+    };
     await ctx.reply(
         'Before linking: this bot can read and process messages, group activity, and statuses available to the linked WhatsApp account, and may perform actions enabled by its commands. Unofficial WhatsApp clients can result in the number being restricted or banned. Only continue if you control this account and accept these risks. Do you agree?',
         { reply_markup: keyboard },
@@ -598,11 +610,17 @@ async function replyWithSessions(ctx, view = 'sessions') {
     }
 
     const lines = sessions.map((session) => `WhatsApp: ${maskNumber(session.phone_number)}\nStatus: ${session.status}`);
-    const keyboard = new InlineKeyboard();
-    for (const session of sessions) {
-        keyboard.text(`${maskNumber(session.phone_number)} · ${session.status}`, `session-settings:${session.id}`).row();
-    }
-    await ctx.reply(lines.join('\n\n'), { reply_markup: keyboard });
+    const keyboard = {
+        inline_keyboard: sessions.map((session) => [telegramButton(
+            `${session.status === 'connected' ? '🟢' : '🟡'} ${maskNumber(session.phone_number)} · ${session.status}`,
+            `session-settings:${session.id}`,
+            session.status === 'connected' ? 'success' : 'primary',
+        )]),
+    };
+    await ctx.reply(`📱 <b>Your WhatsApp sessions</b>\n\n${lines.join('\n\n')}`, {
+        parse_mode: 'HTML',
+        reply_markup: keyboard,
+    });
 }
 
 function getOwnedSession(telegramId, sessionId) {
@@ -623,28 +641,36 @@ async function showSessionSettings(ctx, session, edit = false) {
         anti_delete: 'Anti-delete',
         self_dm_opt_in: 'Allow test message to my own chat',
     };
-    const keyboard = new InlineKeyboard();
+    const keyboard = { inline_keyboard: [] };
     for (const [key, label] of Object.entries(labels)) {
         const shortKey = Object.keys(SETTING_CALLBACK_KEYS).find((candidate) => SETTING_CALLBACK_KEYS[candidate] === key);
-        keyboard.text(`${Boolean(current[key]) ? 'ON' : 'OFF'} · ${label}`, `setting-toggle:${session.id}:${shortKey}`).row();
+        const enabled = Boolean(current[key]);
+        keyboard.inline_keyboard.push([telegramButton(
+            `${enabled ? '🟢 ON' : '⚪ OFF'} · ${label}`,
+            `setting-toggle:${session.id}:${shortKey}`,
+            enabled ? 'success' : 'primary',
+        )]);
     }
-    keyboard.text('Disconnect', `session-logout:${session.id}`)
-        .text('Delete', `session-delete:${session.id}`);
-    const text = `Settings for ${maskNumber(session.phone_number)}\nAll automation options default to OFF.`;
+    keyboard.inline_keyboard.push([
+        telegramButton('🔌 Disconnect', `session-logout:${session.id}`, 'danger'),
+        telegramButton('🗑 Delete session', `session-delete:${session.id}`, 'danger'),
+    ]);
+    const text = `⚙️ <b>Session settings</b>\n${maskNumber(session.phone_number)}\n\nAutomation options default to OFF.`;
     if (edit && ctx.callbackQuery?.message) {
-        await ctx.editMessageText(text, { reply_markup: keyboard });
+        await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: keyboard });
     } else {
-        await ctx.reply(text, { reply_markup: keyboard });
+        await ctx.reply(text, { parse_mode: 'HTML', reply_markup: keyboard });
     }
 }
 
 async function showOwnerPanel(ctx) {
-    const keyboard = new InlineKeyboard()
-        .text('Sessions', 'admin:sessions')
-        .text('Stats', 'admin:stats')
-        .row()
-        .text('Broadcast', 'admin:broadcast-help');
-    await ctx.reply('Owner controls', { reply_markup: keyboard });
+    const keyboard = {
+        inline_keyboard: [
+            [telegramButton('📱 Sessions', 'admin:sessions'), telegramButton('📊 Stats', 'admin:stats')],
+            [telegramButton('📣 Broadcast', 'admin:broadcast-help', 'success')],
+        ],
+    };
+    await ctx.reply('🛡 <b>Owner control panel</b>', { parse_mode: 'HTML', reply_markup: keyboard });
 }
 
 async function sendAdminSessionList(ctx) {
@@ -653,12 +679,19 @@ async function sendAdminSessionList(ctx) {
         await ctx.reply('No WhatsApp sessions are registered.');
         return;
     }
-    const keyboard = new InlineKeyboard();
+    const keyboard = { inline_keyboard: [] };
     const rows = sessions.map((session) => {
-        keyboard.text(`Disconnect ${maskNumber(session.phone_number)}`, `admin:disconnect:${session.id}`).row();
+        keyboard.inline_keyboard.push([telegramButton(
+            `🔌 Disconnect ${maskNumber(session.phone_number)}`,
+            `admin:disconnect:${session.id}`,
+            'danger',
+        )]);
         return `${maskNumber(session.phone_number)} | ${session.status} | owner ${session.owner_telegram_id}`;
     });
-    await ctx.reply(rows.join('\n'), { reply_markup: keyboard });
+    await ctx.reply(`📋 <b>Registered WhatsApp sessions</b>\n\n${rows.join('\n')}`, {
+        parse_mode: 'HTML',
+        reply_markup: keyboard,
+    });
 }
 
 async function sendAdminStats(ctx) {
@@ -914,9 +947,18 @@ async function sendTelegramButtons(chatId, text, buttons, replyToId = null) {
                 actionData = `.${label.toLowerCase().replace(/\s+/g, '')}`;
             }
 
+            const normalizedLabel = label.toLowerCase();
+            const style = /cancel|delete|remove|disconnect|decline/.test(normalizedLabel)
+                ? 'danger'
+                : /confirm|agree|enable|start|pair|connect|yes/.test(normalizedLabel)
+                    ? 'success'
+                    : 'primary';
             const buttonObj = { text: label };
             if (isUrl) buttonObj.url = actionData;
-            else buttonObj.callback_data = actionData;
+            else {
+                buttonObj.callback_data = actionData;
+                buttonObj.style = style;
+            }
 
             currentRow.push(buttonObj);
             if (currentRow.length === 2) {
