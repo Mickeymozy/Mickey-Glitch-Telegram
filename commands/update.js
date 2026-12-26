@@ -11,6 +11,41 @@ const chalk = require('chalk');
  * @command: UPDATE (Fixed Edition - With Fallback Extraction)
  */
 
+const GITHUB_REPO_API = 'https://api.github.com/repos/Mickeymozy/Mickey-Glitch-Telegram';
+const GITHUB_HEADERS = {
+    'User-Agent': 'MickeyBot-Updater',
+    Accept: 'application/vnd.github+json',
+};
+let updateInProgress = false;
+
+async function getLatestGithubSha() {
+    const response = await axios.get(`${GITHUB_REPO_API}/commits/main`, {
+        headers: GITHUB_HEADERS,
+        timeout: 20000,
+    });
+    const sha = response.data?.sha;
+    if (!/^[a-f0-9]{40}$/i.test(sha || '')) {
+        throw new Error('GitHub returned an invalid commit SHA.');
+    }
+    return sha;
+}
+
+function getInstalledGithubSha() {
+    const versionFile = path.join(process.cwd(), 'data', 'currentVersion.json');
+    try {
+        return fs.readJsonSync(versionFile).sha || null;
+    } catch {
+        return null;
+    }
+}
+
+function getProtectedDatabaseFiles() {
+    const settings = require('../settings');
+    const databasePath = path.resolve(process.cwd(), settings.databasePath || path.join('data', 'bot.sqlite'));
+    const databaseName = path.basename(databasePath);
+    return new Set([databaseName, `${databaseName}-wal`, `${databaseName}-shm`]);
+}
+
 // Helper: Try different extraction methods
 async function extractZipFile(zipPath, extractPath) {
     return new Promise((resolve, reject) => {
@@ -150,27 +185,21 @@ function syncExtractedRepo(sourceRoot, targetRoot, ignoreSet) {
     return deletedFiles;
 }
 
-async function updateCommand(sock, chatId, message) {
-    try {
-        const isOwner = message.key.fromMe;
-        if (!isOwner) return;
+async function updateCommand(sock, chatId, message, options = {}) {
+    const isOwner = message?.key?.fromMe || message?.telegramOwner === true;
+    if (!isOwner) return;
+    if (updateInProgress) {
+        await sock.sendMessage(chatId, { text: 'Update nyingine inaendelea tayari.' });
+        return;
+    }
+    updateInProgress = true;
 
+    try {
         await sock.sendMessage(chatId, { react: { text: '⏳', key: message.key } });
 
-        // Pin the archive to a commit so the installed files match the saved SHA.
-        const repoUrl = 'https://api.github.com/repos/Mickeymozy/Mickey-Glitch-Telegram';
-        const githubHeaders = {
-            'User-Agent': 'MickeyBot-Updater',
-            Accept: 'application/vnd.github+json',
-        };
-        const commitResponse = await axios.get(`${repoUrl}/commits/main`, {
-            headers: githubHeaders,
-            timeout: 20000,
-        });
-        const targetSha = commitResponse.data?.sha;
-        if (!/^[a-f0-9]{40}$/i.test(targetSha || '')) {
-            throw new Error('GitHub returned an invalid commit SHA.');
-        }
+        // Keep installed files aligned with the commit recorded after extraction.
+        const targetSha = options.targetSha || await getLatestGithubSha();
+        if (!/^[a-f0-9]{40}$/i.test(targetSha || '')) throw new Error('GitHub returned an invalid commit SHA.');
 
         const updateZipUrl = `https://github.com/Mickeymozy/Mickey-Glitch-Telegram/archive/${targetSha}.zip`;
 
@@ -229,6 +258,7 @@ async function updateCommand(sock, chatId, message) {
                 'node_modules', 'session', 'auth_info_baileys', 'session-state',
                 'temp_update', 'temp', 'tmp', 'cache', 'logs', '.git', '.env'
             ]);
+            for (const file of getProtectedDatabaseFiles()) ignore.add(file);
 
             const deletedFiles = syncExtractedRepo(repoRoot, process.cwd(), ignore);
             const versionFile = path.join(process.cwd(), 'data', 'currentVersion.json');
@@ -279,7 +309,11 @@ async function updateCommand(sock, chatId, message) {
         console.error(chalk.red("Update Error:"), err.message);
         // Hapa bot haitazima (crash), itatuma tu ujumbe wa kosa
         await sock.sendMessage(chatId, { text: `❌ *Update Imefeli:* ${err.message}` }).catch(() => {});
+    } finally {
+        updateInProgress = false;
     }
 }
 
 module.exports = updateCommand;
+module.exports.getLatestGithubSha = getLatestGithubSha;
+module.exports.getInstalledGithubSha = getInstalledGithubSha;

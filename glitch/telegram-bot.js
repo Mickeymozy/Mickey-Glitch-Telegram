@@ -33,6 +33,9 @@ let logoutHandler = null;
 let getSocketForSession = null;
 let forceDisconnectHandler = null;
 let broadcastQueue = Promise.resolve();
+let githubUpdateTimer = null;
+let githubUpdateInitialTimer = null;
+let githubUpdateCheckRunning = false;
 const pendingPairings = new Map();
 const waitingForPhone = new Set();
 const PAIR_CONSENT_VERSION = '2026-12-16';
@@ -113,6 +116,7 @@ async function startTelegramBot(options = {}) {
         telegramBot.start().catch(() => {
             if (telegramBot) logError('Telegram polling stopped unexpectedly.');
         });
+        scheduleGithubUpdateChecks();
         for (const job of storage.listQueuedBroadcastJobs()) enqueueBroadcast(job.id);
         logSuccess(`Telegram bot connected: @${botInfo.username}`);
         return true;
@@ -133,6 +137,14 @@ function isTelegramBotEnabled() {
 
 async function stopTelegramBot() {
     writeTelegramState(false);
+    if (githubUpdateTimer) {
+        clearInterval(githubUpdateTimer);
+        githubUpdateTimer = null;
+    }
+    if (githubUpdateInitialTimer) {
+        clearTimeout(githubUpdateInitialTimer);
+        githubUpdateInitialTimer = null;
+    }
     if (telegramBot) {
         try { telegramBot.stop(); } catch {}
         telegramBot = null;
@@ -266,6 +278,18 @@ function registerTelegramHandlers(bot) {
         if (!await authorizeTelegram(ctx)) return;
         if (!isTelegramAdmin(ctx.from.id)) return ctx.reply('Administrator only.');
         await sendAdminStats(ctx);
+    });
+
+    bot.command('check_update', async (ctx) => {
+        if (!await authorizeTelegram(ctx)) return;
+        if (!isTelegramAdmin(ctx.from.id)) return ctx.reply('Administrator only.');
+        await checkGithubUpdate(ctx, false);
+    });
+
+    bot.command('update', async (ctx) => {
+        if (!await authorizeTelegram(ctx)) return;
+        if (!isTelegramAdmin(ctx.from.id)) return ctx.reply('Administrator only.');
+        await checkGithubUpdate(ctx, true);
     });
 
     bot.command('force_disconnect', async (ctx) => {
@@ -411,6 +435,24 @@ function registerTelegramHandlers(bot) {
         await sendAdminStats(ctx);
     });
 
+    bot.callbackQuery('admin:check-update', async (ctx) => {
+        if (!await authorizeTelegram(ctx) || !isTelegramAdmin(ctx.from.id)) {
+            await ctx.answerCallbackQuery({ text: 'Administrator only.' });
+            return;
+        }
+        await ctx.answerCallbackQuery();
+        await checkGithubUpdate(ctx, false);
+    });
+
+    bot.callbackQuery('admin:update', async (ctx) => {
+        if (!await authorizeTelegram(ctx) || !isTelegramAdmin(ctx.from.id)) {
+            await ctx.answerCallbackQuery({ text: 'Administrator only.' });
+            return;
+        }
+        await ctx.answerCallbackQuery();
+        await checkGithubUpdate(ctx, true);
+    });
+
     bot.callbackQuery('admin:broadcast-help', async (ctx) => {
         if (!await authorizeTelegram(ctx) || !isTelegramAdmin(ctx.from.id)) {
             await ctx.answerCallbackQuery({ text: 'Administrator only.' });
@@ -514,7 +556,7 @@ function registerTelegramHandlers(bot) {
             await beginPairingConsent(ctx, text);
             return;
         }
-        if (/^\/(?:start|pair|my_sessions|logout|delete_session|help)(?:\s|$)/i.test(text)) return;
+        if (/^\/(?:start|pair|my_sessions|logout|delete_session|help|check_update|update)(?:\s|$)/i.test(text)) return;
         if (!/^[./!#]/.test(text)) return;
 
         if (!isTelegramAdmin(ctx.from.id)) {
@@ -544,6 +586,53 @@ function isTelegramAdmin(telegramId) {
         .map((id) => String(id || '').trim())
         .filter(Boolean);
     return admins.includes(String(telegramId));
+}
+
+function scheduleGithubUpdateChecks() {
+    if (githubUpdateTimer) clearInterval(githubUpdateTimer);
+    if (githubUpdateInitialTimer) clearTimeout(githubUpdateInitialTimer);
+    const check = () => { void checkGithubUpdate(null, true); };
+    githubUpdateInitialTimer = setTimeout(check, 30000);
+    githubUpdateInitialTimer.unref?.();
+    githubUpdateTimer = setInterval(check, 5 * 60 * 1000);
+    githubUpdateTimer.unref?.();
+}
+
+async function checkGithubUpdate(ctx, applyUpdate) {
+    if (githubUpdateCheckRunning) {
+        if (ctx) await ctx.reply('Ukaguzi au update nyingine inaendelea tayari.');
+        return;
+    }
+    githubUpdateCheckRunning = true;
+    try {
+        const updateCommand = require('../commands/update');
+        const latestSha = await updateCommand.getLatestGithubSha();
+        const installedSha = updateCommand.getInstalledGithubSha();
+        if (latestSha === installedSha) {
+            if (ctx) await ctx.reply(`Bot iko kwenye toleo la sasa (${latestSha.slice(0, 7)}).`);
+            return;
+        }
+
+        const chatId = ctx?.chat?.id || settings.telegram?.ownerId;
+        if (!chatId) return;
+        if (!applyUpdate) {
+            if (ctx) {
+                await ctx.reply(`Update mpya ipo (${latestSha.slice(0, 7)}). Tumia /update kuiweka.`);
+            } else {
+                await sendTelegramMessage(chatId, `Update mpya ipo (${latestSha.slice(0, 7)}), lakini haijawekwa.`);
+            }
+            return;
+        }
+
+        const sock = createTelegramSock(chatId, ctx?.message?.message_id || null);
+        await sock.sendMessage(chatId, { text: `Update ya GitHub (${latestSha.slice(0, 7)}) inaanza. Session zako zitahifadhiwa.` });
+        await updateCommand(sock, chatId, { telegramOwner: true }, { targetSha: latestSha });
+    } catch (error) {
+        logError(`GitHub update check failed: ${error.message}`);
+        if (ctx) await ctx.reply('Imeshindikana kuangalia update ya GitHub. Jaribu tena baadaye.');
+    } finally {
+        githubUpdateCheckRunning = false;
+    }
 }
 
 async function registerUser(ctx) {
@@ -664,6 +753,16 @@ async function showSessionSettings(ctx, session, edit = false) {
 }
 
 async function showOwnerPanel(ctx) {
+    const keyboard = new InlineKeyboard()
+        .text('Sessions', 'admin:sessions')
+        .text('Stats', 'admin:stats')
+        .row()
+        .text('Broadcast', 'admin:broadcast-help')
+        .row()
+        .text('Check update', 'admin:check-update')
+        .text('Update now', 'admin:update');
+    await ctx.reply('Owner controls', { reply_markup: keyboard });
+
     const keyboard = {
         inline_keyboard: [
             [telegramButton('📱 Sessions', 'admin:sessions'), telegramButton('📊 Stats', 'admin:stats')],
@@ -671,6 +770,7 @@ async function showOwnerPanel(ctx) {
         ],
     };
     await ctx.reply('🛡 <b>Owner control panel</b>', { parse_mode: 'HTML', reply_markup: keyboard });
+
 }
 
 async function sendAdminSessionList(ctx) {
