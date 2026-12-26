@@ -1,3 +1,5 @@
+require('dotenv').config();
+
 const settings = {
   packname: '𝙼𝚒𝚌𝚔𝚎𝚢 𝙶𝚕𝚒𝚝𝚌𝚑™',
   author: '‎',

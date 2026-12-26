@@ -98,8 +98,6 @@ async function startTelegramBot(options = {}) {
     getSocketForSession = typeof options.getSocket === 'function' ? options.getSocket : null;
     forceDisconnectHandler = typeof options.onForceDisconnect === 'function' ? options.onForceDisconnect : null;
 
-    writeTelegramState(true);
-
     if (telegramBot) {
         try { telegramBot.stop(); } catch {}
         telegramBot = null;
@@ -113,6 +111,7 @@ async function startTelegramBot(options = {}) {
         const botInfo = await telegramBot.api.getMe();
         registerTelegramHandlers(telegramBot);
         telegramBot.catch(() => logError('Telegram update handler failed.'));
+        writeTelegramState(true);
         telegramBot.start().catch(() => {
             if (telegramBot) logError('Telegram polling stopped unexpectedly.');
         });
@@ -120,9 +119,11 @@ async function startTelegramBot(options = {}) {
         for (const job of storage.listQueuedBroadcastJobs()) enqueueBroadcast(job.id);
         logSuccess(`Telegram bot connected: @${botInfo.username}`);
         return true;
-    } catch {
+    } catch (error) {
         telegramBot = null;
-        logError('Failed to start Telegram bot. Check the token and network connection.');
+        writeTelegramState(false);
+        const errorMessage = String(error?.message || error || 'Unknown error').replaceAll(token, '[redacted]');
+        logError(`Failed to start Telegram bot: ${errorMessage}`);
         return false;
     }
 }

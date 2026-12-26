@@ -627,7 +627,7 @@ async function initializeBot() {
     
     if (hasTelegramToken && startTelegramBot) {
         try {
-            await startTelegramBot({
+            telegramStarted = await startTelegramBot({
                 getSocket: (sessionId) => whatsappSessions.get(sessionId)?.sock || null,
                 onForceDisconnect: async ({ sessionId }) => {
                     const runtime = getSessionRuntime(sessionId);
@@ -690,13 +690,20 @@ async function initializeBot() {
                     else storage.setSessionStatus(sessionId, 'logged_out');
                 },
             });
-            UI.success('Telegram mainframe operational.');
-            telegramStarted = true;
+            if (telegramStarted) {
+                UI.success('Telegram mainframe operational.');
+            } else {
+                UI.warning('Telegram bot did not start. Check TELEGRAM_BOT_TOKEN and Telegram connection logs.');
+            }
         } catch (err) {
             UI.warning(`Telegram linkage error: ${err.message}`);
         }
     } else {
-        UI.info('WhatsApp standalone operation active.');
+        if (!hasTelegramToken) {
+            UI.warning('Telegram disabled: TELEGRAM_BOT_TOKEN is missing. Set it in the hosting environment or .env file.');
+        } else {
+            UI.warning('Telegram disabled: Telegram module could not be loaded. Check the earlier Telegram Engine error.');
+        }
     }
     
     for (const session of storage.listSessions()) {
