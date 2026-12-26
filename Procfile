@@ -1,1 +1,1 @@
-web: node glitch/server.js
+web: npm run rebuild:native && node glitch/server.js
