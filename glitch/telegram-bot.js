@@ -9,7 +9,7 @@ const path = require('path');
 const axios = require('axios');
 const os = require('os');
 const FormData = require('form-data');
-const { Bot } = require('grammy');
+const { Bot, InlineKeyboard } = require('grammy');
 const { parsePhoneNumberFromString } = require('libphonenumber-js');
 const settings = require('../settings');
 const { createCtx } = require('../lib/messageBuilder');
@@ -212,7 +212,7 @@ function registerTelegramHandlers(bot) {
 
     bot.command('help', async (ctx) => {
         if (!await authorizeTelegram(ctx)) return;
-        await ctx.reply('Use /pair <country-code-and-number> to link WhatsApp, /my_sessions to view your session, or /logout to unlink it.');
+        await sendTelegramHelp(ctx);
     });
 
     bot.command('broadcast', async (ctx) => {
@@ -348,7 +348,7 @@ function registerTelegramHandlers(bot) {
     bot.callbackQuery('menu:help', async (ctx) => {
         if (!await authorizeTelegram(ctx)) return;
         await ctx.answerCallbackQuery();
-        await ctx.reply('Use /pair <country-code-and-number> to link WhatsApp, /my_sessions to view your session, or /logout to unlink it.');
+        await sendTelegramHelp(ctx);
     });
 
     bot.callbackQuery('pair:agree', async (ctx) => {
@@ -695,19 +695,71 @@ async function beginPairingConsent(ctx, rawNumber) {
 async function replyWithSessions(ctx, view = 'sessions') {
     const sessions = storage.getSessionsByOwner(ctx.from.id);
     if (!sessions.length) {
-        await ctx.reply('No WhatsApp session is linked.');
+        const keyboard = new InlineKeyboard().text('Link WhatsApp', 'menu:pair').text('Help', 'menu:help');
+        await ctx.reply('No WhatsApp session is linked yet.', { reply_markup: keyboard });
         return;
     }
 
-    const lines = sessions.map((session) => `WhatsApp: ${maskNumber(session.phone_number)}\nStatus: ${session.status}`);
+    const lines = sessions.map((session) => {
+        const status = formatSessionStatus(session.status);
+        return `${status.icon} <b>${maskNumber(session.phone_number)}</b>\n${status.label}`;
+    });
+    if (view === 'status') {
+        await ctx.reply(`<b>WhatsApp status</b>\n\n${lines.join('\n\n')}`, { parse_mode: 'HTML' });
+        return;
+    }
+
     const keyboard = {
         inline_keyboard: sessions.map((session) => [telegramButton(
-            `${session.status === 'connected' ? '🟢' : '🟡'} ${maskNumber(session.phone_number)} · ${session.status}`,
+            `${formatSessionStatus(session.status).icon} ${maskNumber(session.phone_number)} · ${formatSessionStatus(session.status).label}`,
             `session-settings:${session.id}`,
             session.status === 'connected' ? 'success' : 'primary',
         )]),
     };
-    await ctx.reply(`📱 <b>Your WhatsApp sessions</b>\n\n${lines.join('\n\n')}`, {
+    const heading = view === 'settings' ? 'Choose a session to configure' : 'Your WhatsApp sessions';
+    await ctx.reply(`📱 <b>${heading}</b>\n\n${lines.join('\n\n')}`, {
+        parse_mode: 'HTML',
+        reply_markup: keyboard,
+    });
+}
+
+function formatSessionStatus(status) {
+    const normalized = String(status || '').toLowerCase();
+    if (normalized === 'connected') return { icon: '🟢', label: 'Connected' };
+    if (normalized === 'pairing') return { icon: '🟡', label: 'Pairing in progress' };
+    if (normalized === 'logged_out') return { icon: '⚪', label: 'Logged out' };
+    if (normalized === 'force_disconnected') return { icon: '🔴', label: 'Disconnected by owner' };
+    return { icon: '⚪', label: normalized || 'Unknown' };
+}
+
+async function sendTelegramHelp(ctx) {
+    const lines = [
+        '<b>Account</b>',
+        '/pair 255612345678  Link WhatsApp',
+        '/my_sessions  View linked accounts',
+        '/settings  Manage session options',
+        '/status  Check connection status',
+        '/logout  Disconnect your session',
+        '/delete_session &lt;id&gt;  Remove a session',
+    ];
+    if (isTelegramAdmin(ctx.from.id)) {
+        lines.push(
+            '',
+            '<b>Owner</b>',
+            '/owner  Open owner panel',
+            '/list_sessions  List all sessions',
+            '/stats  Show bot stats',
+            '/check_update  Check GitHub update',
+            '/update  Apply GitHub update',
+        );
+    }
+    const keyboard = new InlineKeyboard()
+        .text('Link WhatsApp', 'menu:pair')
+        .text('My sessions', 'menu:sessions')
+        .row()
+        .text('Settings', 'menu:settings')
+        .text('Status', 'menu:status');
+    await ctx.reply(`<b>MICKEY GLITCH · HELP</b>\n\n${lines.join('\n')}`, {
         parse_mode: 'HTML',
         reply_markup: keyboard,
     });
@@ -755,14 +807,17 @@ async function showSessionSettings(ctx, session, edit = false) {
 
 async function showOwnerPanel(ctx) {
     const keyboard = new InlineKeyboard()
-        .text('Sessions', 'admin:sessions')
-        .text('Stats', 'admin:stats')
+        .text('📋 Sessions', 'admin:sessions')
+        .text('📊 Stats', 'admin:stats')
         .row()
-        .text('Broadcast', 'admin:broadcast-help')
+        .text('📣 Broadcast', 'admin:broadcast-help')
         .row()
-        .text('Check update', 'admin:check-update')
-        .text('Update now', 'admin:update');
-    await ctx.reply('Owner controls', { reply_markup: keyboard });
+        .text('🔎 Check update', 'admin:check-update')
+        .text('⬇️ Update now', 'admin:update');
+    await ctx.reply('<b>🛡 Owner panel</b>\nManage sessions, broadcasts, and updates.', {
+        parse_mode: 'HTML',
+        reply_markup: keyboard,
+    });
 }
 
 async function sendAdminSessionList(ctx) {

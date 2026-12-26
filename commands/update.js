@@ -256,7 +256,7 @@ async function updateCommand(sock, chatId, message, options = {}) {
 
             const ignore = new Set([
                 'node_modules', 'session', 'auth_info_baileys', 'session-state',
-                'temp_update', 'temp', 'tmp', 'cache', 'logs', '.git', '.env'
+                'temp_update', 'temp', 'tmp', 'cache', 'logs', '.git', '.env', 'settings.js'
             ]);
             for (const file of getProtectedDatabaseFiles()) ignore.add(file);
 
