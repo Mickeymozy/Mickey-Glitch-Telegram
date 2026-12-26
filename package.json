@@ -4,7 +4,8 @@
   "description": "WhatsApp Bot",
   "main": "index.js",
   "scripts": {
-    "rebuild:native": "npm rebuild better-sqlite3",
+    "install:native": "npm install --no-save --no-package-lock better-sqlite3@13.2.0",
+    "rebuild:native": "npm run install:native",
     "start": "npm run rebuild:native && node ./glitch/server.js",
     "start:optimized": "npm run rebuild:native && node --max-old-space-size=512 --optimize-for-size --gc-interval=100 --max-semi-space-size=128 --expose-gc ./index.js",
     "cleanup": "node cleanup.js",
@@ -36,7 +37,7 @@
     "awesome-phonenumber": "^5.9.0",
     "axios": "^1.8.4",
     "acrcloud": "^1.4.0",
-    "better-sqlite3": "^11.0.0",
+    "better-sqlite3": "^13.2.0",
     "chalk": "^4.1.2",
     "cheerio": "^1.0.0-rc.12",
     "cookie": "^0.5.0",
@@ -97,6 +98,6 @@
     }
   },
   "engines": {
-    "node": ">=20.17.0"
+    "node": ">=22"
   }
 }
