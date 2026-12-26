@@ -18,6 +18,22 @@ function getFfmpegPath() {
     try { return require('ffmpeg-static') || 'ffmpeg'; } catch { return 'ffmpeg'; }
 }
 
+// Kagua video kwa ffmpeg kabla ya kuitumia (hii inanasa video mbovu mapema)
+function validateVideoWithFfmpeg(filePath) {
+    const ffmpegPath = getFfmpegPath();
+    const check = spawnSync(ffmpegPath, ['-v', 'error', '-i', filePath, '-f', 'null', '-'], {
+        timeout: 15000,
+        encoding: 'utf8',
+    });
+    if (check.error) {
+        throw new Error(`FFmpeg haipatikani: ${check.error.message}`);
+    }
+    if (check.status !== 0 || (check.stderr && check.stderr.trim())) {
+        const msg = (check.stderr || '').trim().split('\n')[0] || 'video haisomeki';
+        throw new Error(`Video ni mbovu au haisomeki: ${msg}`);
+    }
+}
+
 // Pakua video kutoka link (http/https) kwenda faili la muda
 function downloadVideo(url) {
     return new Promise((resolve, reject) => {
@@ -27,7 +43,7 @@ function downloadVideo(url) {
             return reject(new Error('Link lazima ianze na http:// au https://'));
         }
 
-        const ext = path.extname(parsed.pathname).toLowerCase();
+        const ext = path.extname(parsed.pathname).toLowerCase() || '.mp4';
         if (!VIDEO_EXTENSIONS.has(ext)) {
             return reject(new Error('Link lazima iwe na video ya MP4, MKV, MOV, WEBM au AVI.'));
         }
@@ -38,11 +54,11 @@ function downloadVideo(url) {
 
         const client = parsed.protocol === 'https:' ? https : http;
         const req = client.get(url, (res) => {
-            // Fuata redirects
             if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
                 file.close();
                 fs.unlink(filePath, () => {});
-                return downloadVideo(res.headers.location).then(resolve).catch(reject);
+                return downloadVideo(new URL(res.headers.location, url).toString())
+                    .then(resolve).catch(reject);
             }
             if (res.statusCode !== 200) {
                 file.close();
@@ -61,7 +77,7 @@ function downloadVideo(url) {
             reject(new Error(`Hitilafu ya mtandao: ${err.message}`));
         });
 
-        req.setTimeout(60000, () => {
+        req.setTimeout(120000, () => {
             req.destroy();
             file.close();
             fs.unlink(filePath, () => {});
@@ -85,12 +101,15 @@ function resolveLocalVideoPath(file) {
     return videoPath;
 }
 
-// Tambua kama ni link au faili la ndani
 async function resolveVideoSource(source) {
     if (/^https?:\/\//i.test(source)) {
-        return await downloadVideo(source);
+        const p = await downloadVideo(source);
+        validateVideoWithFfmpeg(p);
+        return p;
     }
-    return resolveLocalVideoPath(source);
+    const p = resolveLocalVideoPath(source);
+    validateVideoWithFfmpeg(p);
+    return p;
 }
 
 async function getVoipClient(sock) {
@@ -145,16 +164,13 @@ async function liveCallCommand(sock, chatId, message, args = []) {
         ? args.map(String)
         : String(args || '').trim().split(/\s+/).filter(Boolean);
 
-    // Link/command ya kwanza ni video source (link au faili)
     const first = String(input[0] || '');
-    // Actions ambazo hazihitaji link mpya (zinafanya kazi kwenye simu inayoendelea)
     const controlActions = ['play', 'queue', 'skip', 'share', 'end', 'status'];
     const active = activeCalls.get(sock);
     let startedCall = null;
     let tempFile = null;
 
     try {
-        // Kama amri ni control action bila link mbele, tumia simu inayoendelea
         if (controlActions.includes(first.toLowerCase()) && !/^https?:\/\//i.test(first)) {
             if (!active) {
                 await sock.sendMessage(chatId, { text: 'Hakuna livecall inayoendelea.' }, { quoted: message });
@@ -207,13 +223,12 @@ async function liveCallCommand(sock, chatId, message, args = []) {
             return;
         }
 
-        // Vinginevyo: link/file iko mbele, kisha (hiari) neno 'start'
         let sourceIndex = 0;
         if (first.toLowerCase() === 'start') sourceIndex = 1;
         const source = input[sourceIndex];
         if (!source) {
             await sock.sendMessage(chatId, {
-                text: 'Matumizi:\n.livecall <link.mp4>\n.livecall <link.mp4> start\n\nAmri za simu inayoendelea:\n.livecall play <link|file>\n.livecall queue <link|file>\n.livecall skip\n.livecall share on|off\n.livecall status\n.livecall end',
+                text: 'Matumizi:\n.livecall <link.mp4>\n.livecall <link.mp4> start\n\nAmri za simu:\n.livecall play <link|file>\n.livecall queue <link|file>\n.livecall skip\n.livecall share on|off\n.livecall status\n.livecall end',
             }, { quoted: message });
             return;
         }
@@ -223,19 +238,17 @@ async function liveCallCommand(sock, chatId, message, args = []) {
             return;
         }
 
-        await sock.sendMessage(chatId, { text: `⬇️ Inapakua video kutoka: ${source}` }, { quoted: message });
+        await sock.sendMessage(chatId, { text: `⬇️ Inapakua na kukagua video...` }, { quoted: message });
         const videoPath = await resolveVideoSource(source);
-        // Kama ni faili la muda (link), kumbuka kufuta baadaye
         if (/^https?:\/\//i.test(source)) tempFile = videoPath;
 
         let call;
         try {
             const voip = await getVoipClient(sock);
             if (typeof voip.callGroup !== 'function') {
-                throw new Error('API ya callGroup haipatikani kwenye Baileys hii. Sasisha baileys/baileys-voip.');
+                throw new Error('API ya callGroup haipatikani kwenye Baileys hii. Sasisha baileys-voip.');
             }
 
-            // callGroup inatumia JID ya kikundi
             call = await voip.callGroup(chatId, { video: true, durationMs: 0 });
             startedCall = call;
             activeCalls.set(sock, { call, groupJid: chatId });
@@ -246,18 +259,10 @@ async function liveCallCommand(sock, chatId, message, args = []) {
             call.on('connected', () => {
                 void sock.sendMessage(chatId, { text: '✅ Livecall imeunganishwa.' }, { quoted: message }).catch(() => {});
             });
-            call.on('participantJoin', (p) => {
-                console.log('[LIVECALL] Joined:', p?.jid);
-            });
-            call.on('participantLeave', (p) => {
-                console.log('[LIVECALL] Left:', p?.jid);
-            });
-            call.on('rosterUpdate', (roster) => {
-                console.log('[LIVECALL] Roster:', roster?.participants?.length);
-            });
-            call.on('item', (item) => {
-                console.log('[LIVECALL] Media item:', item);
-            });
+            call.on('participantJoin', (p) => console.log('[LIVECALL] Joined:', p?.jid));
+            call.on('participantLeave', (p) => console.log('[LIVECALL] Left:', p?.jid));
+            call.on('rosterUpdate', (r) => console.log('[LIVECALL] Roster:', r?.participants?.length));
+            call.on('item', (item) => console.log('[LIVECALL] Media item:', item));
             call.on('playlist_ended', () => {
                 console.log('[LIVECALL] Video playlist ended.');
                 if (activeCalls.get(sock)?.call === call) call.end();
@@ -296,7 +301,7 @@ async function liveCallCommand(sock, chatId, message, args = []) {
             try { startedCall.end(); } catch {}
         }
         await sock.sendMessage(chatId, {
-            text: `Imeshindikana kutekeleza livecall: ${error?.message || 'hitilafu isiyojulikana'}.`,
+            text: `Imeshindikana kupiga Live Call: ${error?.message || 'hitilafu isiyojulikana'}.`,
         }, { quoted: message });
     }
 }
