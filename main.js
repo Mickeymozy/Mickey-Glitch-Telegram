@@ -1922,7 +1922,9 @@ async function handleStatus(sock, messageUpdate, sessionSettings = null) {
                 await global.autostatusHandler.handleAutoStatus(sock, { messages: [m] }, undefined, sessionSettings);
             }
         }
-    } catch (e) {}
+    } catch (error) {
+        console.error('[AutoStatus] Status event handler failed:', error?.message || error);
+    }
 }
 
 global.executeBotCommandFromAI = async ({ sock, chatId, message, commandText } = {}) => {

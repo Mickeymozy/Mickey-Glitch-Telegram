@@ -2,6 +2,6 @@
   "enabled": true,
   "viewEnabled": true,
   "likeEnabled": true,
-  "forwardEnabled": true,
+  "forwardEnabled": false,
   "forwardNumber": ""
 }

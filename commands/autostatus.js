@@ -8,7 +8,7 @@ const DEFAULT_CONFIG = Object.freeze({
     enabled: true,
     viewEnabled: true,
     likeEnabled: true,
-    forwardEnabled: true,
+    forwardEnabled: false,
     forwardNumber: ''
 });
 
@@ -169,20 +169,27 @@ async function handleStatusUpdate(sock, ev, botNumber, sessionSettings = null) {
 
     const liveMessages = Array.isArray(ev.messages) ? ev.messages : ev.message ? [ev.message] : [ev];
 
-    for (const liveMessage of liveMessages) {
+    const statusMessages = liveMessages.filter((liveMessage) => liveMessage?.key?.remoteJid === 'status@broadcast');
+    const batchSize = 5;
+    for (let index = 0; index < statusMessages.length; index += batchSize) {
+        const batch = statusMessages.slice(index, index + batchSize);
+        await Promise.allSettled(batch.map(async (liveMessage) => {
         const statusKey = liveMessage?.key?.remoteJid === 'status@broadcast'
             ? liveMessage.key
             : (liveMessage?.key?.remoteJid ? null : null);
         const fullMessage = statusKey ? liveMessage : null;
 
         const scopedStatusId = `${sock.sessionId || 'legacy'}:${statusKey?.id || ''}`;
-        if (!statusKey?.id || processedStatusIds.has(scopedStatusId)) continue;
+        if (!statusKey?.id || processedStatusIds.has(scopedStatusId)) return;
         await processStatusMessage(sock, statusKey, fullMessage, botNumber, cfg, scopedStatusId);
+        }));
     }
 }
 
 async function processStatusMessage(sock, statusKey, fullMessage, botNumber, cfg, scopedStatusId) {
-    if (statusKey.participant === sock.user.id) return;
+    const statusOwner = String(statusKey.participant || '').replace(/:\d+(?=@)/, '');
+    const ownJid = String(sock.user?.id || '').replace(/:\d+(?=@)/, '');
+    if (statusOwner && statusOwner === ownJid) return;
 
     processedStatusIds.add(scopedStatusId);
 
