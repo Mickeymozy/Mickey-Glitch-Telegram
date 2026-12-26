@@ -1,4 +1,4 @@
-const fetch = require('node-fetch');
+const fetch = global.fetch;
 const { writeExifImg } = require('../lib/exif');
 const delay = time => new Promise(res => setTimeout(res, time));
 const fs = require('fs');

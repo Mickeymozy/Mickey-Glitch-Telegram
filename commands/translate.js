@@ -1,4 +1,4 @@
-const fetch = require('node-fetch');
+const fetch = global.fetch;
 
 async function translateText(textToTranslate, lang) {
     if (!textToTranslate) return { ok: false, error: 'No text to translate' };

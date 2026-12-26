@@ -1,4 +1,4 @@
-const fetch = global.fetch || require('node-fetch');
+const fetch = global.fetch;
 const { ButtonV2 } = require('../lib/messageBuilder');
 
 /**

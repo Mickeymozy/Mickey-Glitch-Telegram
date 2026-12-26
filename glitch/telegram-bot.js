@@ -762,15 +762,6 @@ async function showOwnerPanel(ctx) {
         .text('Check update', 'admin:check-update')
         .text('Update now', 'admin:update');
     await ctx.reply('Owner controls', { reply_markup: keyboard });
-
-    const keyboard = {
-        inline_keyboard: [
-            [telegramButton('📱 Sessions', 'admin:sessions'), telegramButton('📊 Stats', 'admin:stats')],
-            [telegramButton('📣 Broadcast', 'admin:broadcast-help', 'success')],
-        ],
-    };
-    await ctx.reply('🛡 <b>Owner control panel</b>', { parse_mode: 'HTML', reply_markup: keyboard });
-
 }
 
 async function sendAdminSessionList(ctx) {
